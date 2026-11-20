@@ -205,6 +205,14 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request, compat bool) {
 	if compat {
 		s.resolveModel(&req)
 	}
+	if (req.Strict || req.UserKey != "") && req.Provider == "" {
+		writeErr(w, 400, "strict dan user_key membutuhkan field provider")
+		return
+	}
+	if len(req.UserKey) > 4096 {
+		writeErr(w, 400, "user_key terlalu panjang")
+		return
+	}
 	userSys, msgs, lastUser, err := splitMessages(req.Messages)
 	if err != nil {
 		writeErr(w, 400, err.Error())
@@ -224,8 +232,19 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request, compat bool) {
 	}
 	res, err := s.gw.Chat(ctx, ChatOptions{
 		Provider: req.Provider, Model: req.Model, Temperature: req.Temperature, MaxTokens: req.MaxTokens,
+		Strict: req.Strict, UserKey: req.UserKey,
 	}, system, msgs)
 	if err != nil {
+		var unk *UnknownProviderError
+		if errors.As(err, &unk) {
+			writeErr(w, http.StatusBadRequest, unk.Error())
+			return
+		}
+		var uke *UserKeyError
+		if errors.As(err, &uke) {
+			writeErr(w, http.StatusBadGateway, uke.Error())
+			return
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			writeErr(w, http.StatusGatewayTimeout, "batas waktu habis sebelum ada provider yang menjawab; naikkan timeout fungsi atau kurangi GATEWAY_TIMEOUT_SEC")
 			return
@@ -265,6 +284,9 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request, compat bool) {
 	}
 	if res.Meta != nil {
 		out["meta"] = res.Meta
+	}
+	if req.UserKey != "" {
+		out["byok"] = true
 	}
 	writeJSON(w, 200, out)
 }
@@ -388,6 +410,10 @@ func (s *Server) council(w http.ResponseWriter, r *http.Request) {
 		Providers []string `json:"providers"`
 	}
 	if !decode(w, r, &req) {
+		return
+	}
+	if req.UserKey != "" {
+		writeErr(w, 400, "mode dewan tidak mendukung token pengguna")
 		return
 	}
 	if len(req.Messages) == 0 && strings.TrimSpace(req.Prompt) != "" {

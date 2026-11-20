@@ -61,6 +61,8 @@ type ChatOptions struct {
 	Model       string
 	Temperature *float64
 	MaxTokens   int
+	Strict      bool   // hanya provider terpilih, tanpa failover
+	UserKey     string // token pengguna (BYOK); tidak pernah disimpan atau dicatat
 }
 
 type ChatResult struct {
@@ -261,9 +263,20 @@ func singleQuestion(msgs []Message) (q string, single bool) {
 // setelah AI lain menjawab, jawabannya dipelajari oleh Custom AI.
 func (g *Gateway) Chat(ctx context.Context, o ChatOptions, system string, msgs []Message) (*ChatResult, error) {
 	msgs = normalize(msgs)
+	if o.UserKey != "" {
+		return g.chatUserKey(ctx, o, system, msgs)
+	}
 	var failed []Attempt
 	var hints []string
-	for _, p := range g.order(o.Provider) {
+	provs := g.order(o.Provider)
+	if o.Strict {
+		if len(provs) > 0 && strings.EqualFold(provs[0].cfg.Name, o.Provider) {
+			provs = provs[:1]
+		} else {
+			return nil, &UnknownProviderError{Name: o.Provider}
+		}
+	}
+	for _, p := range provs {
 		model := p.cfg.Model
 		if o.Model != "" && strings.EqualFold(p.cfg.Name, o.Provider) {
 			model = o.Model

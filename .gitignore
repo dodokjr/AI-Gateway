@@ -4,4 +4,4 @@ data/
 ai-gateway
 .vercel
 .netlify
-node_modules
+node_modules.env.local

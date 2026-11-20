@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,7 +47,33 @@ type RichProvider interface {
 	ChatRich(ctx context.Context, key string, r ProviderRequest) (Reply, error)
 }
 
-var httpClient = &http.Client{}
+// httpClient menolak pengalihan ke host lain: header kunci kustom (x-api-key, x-goog-api-key)
+// tidak dibuang otomatis oleh Go pada pengalihan lintas host, jadi kunci bisa terbawa.
+var httpClient = &http.Client{
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("terlalu banyak pengalihan")
+		}
+		if len(via) > 0 && req.URL.Host != via[0].URL.Host {
+			return fmt.Errorf("pengalihan ke host lain ditolak (%s): periksa base_url, mungkin diarahkan ke halaman login", req.URL.Host)
+		}
+		return nil
+	},
+}
+
+// bodyText meringkas isi respons untuk pesan galat. Halaman HTML (login, proxy, 404) tidak
+// ditampilkan mentah karena tidak berguna dan panjang.
+func bodyText(data []byte, host string) string {
+	s := strings.TrimSpace(string(data))
+	l := strings.ToLower(s)
+	if len(l) > 200 {
+		l = l[:200]
+	}
+	if strings.HasPrefix(l, "<!doctype html") || strings.HasPrefix(l, "<html") || strings.Contains(l, "<head") {
+		return "respons berupa halaman HTML, bukan JSON API (dari " + host + "): base_url salah, atau diarahkan ke halaman login/proxy"
+	}
+	return truncate(s, 300)
+}
 
 func truncate(s string, n int) string {
 	s = strings.TrimSpace(s)
@@ -79,7 +106,7 @@ func doJSON(ctx context.Context, url string, headers map[string]string, body, ou
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		ae := &APIError{Status: resp.StatusCode, Body: truncate(string(data), 300)}
+		ae := &APIError{Status: resp.StatusCode, Body: bodyText(data, resp.Request.URL.Host)}
 		if s := resp.Header.Get("Retry-After"); s != "" {
 			if n, e := strconv.Atoi(s); e == nil && n > 0 {
 				ae.RetryAfter = time.Duration(n) * time.Second
@@ -87,7 +114,10 @@ func doJSON(ctx context.Context, url string, headers map[string]string, body, ou
 		}
 		return ae
 	}
-	return json.Unmarshal(data, out)
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("respons bukan JSON yang valid: %s", bodyText(data, resp.Request.URL.Host))
+	}
+	return nil
 }
 
 // normalize membuang pesan kosong, menggabungkan role berurutan yang sama, dan

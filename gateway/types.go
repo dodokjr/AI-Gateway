@@ -61,6 +61,11 @@ type ChatRequest struct {
 	MaxTokens    int       `json:"max_tokens,omitempty"`
 	UseKnowledge *bool     `json:"use_knowledge,omitempty"` // default true
 	Stream       bool      `json:"stream,omitempty"`
+	// Strict: hanya pakai provider yang dipilih (tanpa failover ke provider lain).
+	Strict bool `json:"strict,omitempty"`
+	// UserKey: token/API key milik pengguna (BYOK). Dipakai hanya untuk satu
+	// permintaan ini, wajib bersama provider, tidak disimpan dan tidak dicatat.
+	UserKey string `json:"user_key,omitempty"`
 }
 
 // Attempt mencatat satu percobaan yang gagal (untuk transparansi failover).
